@@ -1,6 +1,7 @@
 /**
- * Five purpose-built views — each with its own visual atmosphere, palette,
- * 3D focal object/scene, and tailored interaction model.
+ * Five purpose-built views inside ONE unified, daylight architectural studio.
+ * Subtle warm neutral tone shifts + distinct 3D objects per tab keep transitions
+ * seamless and professional with zero jarring dark/black flashes.
  */
 
 export const SECTIONS = [
@@ -16,7 +17,7 @@ export const SECTIONS = [
     id: 'programs',
     label: 'Programs',
     kicker: 'Signature Workshops & Coaching',
-    bgColor: '#efeae0',
+    bgColor: '#f1ece2',
     textColor: '#151716',
     darkNav: false,
   },
@@ -24,15 +25,15 @@ export const SECTIONS = [
     id: 'journey',
     label: 'Journey',
     kicker: '20+ Years · 2005 to Present',
-    bgColor: '#161918',
-    textColor: '#f3efe6',
-    darkNav: true,
+    bgColor: '#ede7db',
+    textColor: '#151716',
+    darkNav: false,
   },
   {
     id: 'credentials',
     label: 'Credentials',
     kicker: 'NASSCOM · Education · Philosophy',
-    bgColor: '#edf1ed',
+    bgColor: '#edf1ec',
     textColor: '#151716',
     darkNav: false,
   },
@@ -40,9 +41,9 @@ export const SECTIONS = [
     id: 'connect',
     label: 'Connect',
     kicker: 'Book a Session · Rajasthan & Virtual',
-    bgColor: '#142920',
-    textColor: '#f3efe6',
-    darkNav: true,
+    bgColor: '#f2eee5',
+    textColor: '#151716',
+    darkNav: false,
   },
 ];
 

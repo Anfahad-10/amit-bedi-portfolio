@@ -10,6 +10,8 @@ export const PROFILE_META = {
   location: 'Rajasthan, India',
   phone: '+91 89499 96279',
   phoneRaw: '918949996279',
+  whatsapp: '+91 90263 08609',
+  whatsappRaw: '919026308609',
   linkedin: 'https://www.linkedin.com/in/learning-amithbedi/',
   portraitUrl: '/images/amit-portrait.jpg',
   aboutLead:

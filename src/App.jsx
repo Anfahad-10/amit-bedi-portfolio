@@ -21,6 +21,51 @@ function dismissSplash() {
   }
 }
 
+class CanvasErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch() {
+    dismissSplash();
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="webgl-fallback" role="status">
+          <div className="webgl-fallback-badge">3D Preview Unavailable</div>
+          <p>Interactive WebGL is disabled on this device. All portfolio content remains active.</p>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+/**
+ * Soft rubber-band clamping so dragging past index 0 or maxIdx resists gently
+ * instead of flinging cards off-screen.
+ */
+function clampCarouselOffset(baseIdx, rawOffset, maxIdx) {
+  const target = baseIdx + rawOffset;
+  if (target < 0) return -baseIdx + target * 0.28;
+  if (target > maxIdx) return maxIdx - baseIdx + (target - maxIdx) * 0.28;
+  return rawOffset;
+}
+
+/**
+ * Computes shortest rotational delta to target angle (modulo 2π).
+ */
+function shortestTargetAngle(currentAngle, desiredModAngle) {
+  const twoPi = Math.PI * 2;
+  let diff = ((desiredModAngle - currentAngle) % twoPi + twoPi) % twoPi;
+  if (diff > Math.PI) diff -= twoPi;
+  return currentAngle + diff;
+}
+
 export default function App() {
   const [activeSection, setActiveSection] = useState('studio');
   const [programIdx, setProgramIdx] = useState(0);
@@ -28,7 +73,9 @@ export default function App() {
   const [inspectTurn, setInspectTurn] = useState(0);
   const [journeyIdx, setJourneyIdx] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [isFlying, setIsFlying] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [cardFlipAngle, setCardFlipAngle] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
 
   const brief = useInquiryBrief();
 
@@ -38,7 +85,6 @@ export default function App() {
 
   const secMeta = SECTION_MAP[activeSection] || SECTION_MAP.studio;
 
-  // High-frequency drag state read directly inside R3F useFrame (zero React lag)
   const dragRef = useRef({
     yaw: 0,
     pitch: 0,
@@ -59,17 +105,19 @@ export default function App() {
 
   const lastWheelAt = useRef(0);
 
-  // Reset per-view drag offsets gently when switching tabs
+  // Reset per-view drag offsets & cursor when switching sections or opening a folio
   useEffect(() => {
     dragRef.current.yaw = 0;
     dragRef.current.pitch = 0;
     dragRef.current.carouselOffset = 0;
     dragRef.current.inspectTurnOffset = 0;
+    document.body.style.cursor = 'auto';
   }, [activeSection, openedProgramId]);
 
   const handleSelectSection = useCallback((secId) => {
     setOpenedProgramId(null);
     setInspectTurn(0);
+    setCardFlipAngle(0);
     setActiveSection(secId);
   }, []);
 
@@ -85,13 +133,32 @@ export default function App() {
     setInspectTurn(0);
   }, []);
 
-  // Keyboard shortcuts
+  const handleSelectInspectTurn = useCallback((desiredAngle) => {
+    dragRef.current.inspectTurnOffset = 0;
+    setInspectTurn((curr) => shortestTargetAngle(curr, desiredAngle));
+  }, []);
+
+  const handleFlipCallingCard = useCallback(() => {
+    setCardFlipAngle((a) => a + Math.PI);
+  }, []);
+
+  // Keyboard shortcuts (safe while typing in inputs or when overlays are open)
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
-        if (drawerOpen) setDrawerOpen(false);
+        if (infoOpen) setInfoOpen(false);
+        else if (drawerOpen) setDrawerOpen(false);
         else if (openedProgramId) handleCloseProgram();
-      } else if (activeSection === 'programs') {
+        return;
+      }
+
+      if (drawerOpen || infoOpen) return;
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) {
+        return;
+      }
+
+      if (activeSection === 'programs') {
         if (e.key === 'ArrowRight') {
           const next = (programIdx + 1) % PROGRAMS.length;
           setProgramIdx(next);
@@ -111,14 +178,13 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [drawerOpen, openedProgramId, activeSection, programIdx, handleCloseProgram]);
+  }, [drawerOpen, infoOpen, openedProgramId, activeSection, programIdx, handleCloseProgram]);
 
   useEffect(() => {
-    const timer = setTimeout(dismissSplash, 2000);
+    const timer = setTimeout(dismissSplash, 1800);
     return () => clearTimeout(timer);
   }, []);
 
-  // Universal Pointer-Capture Drag Handlers (mouse, touch laptop & mobile phone)
   const onPointerDown = (e) => {
     if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
     ptrRef.current = {
@@ -139,10 +205,11 @@ export default function App() {
     const totalDist = Math.hypot(e.clientX - p.startX, e.clientY - p.startY);
     if (!p.moved && totalDist > 5) {
       p.moved = true;
+      setIsDragging(true);
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
-        // Ignore capture error if pointer already left
+        // Ignore pointer capture errors
       }
     }
     if (!p.moved) return;
@@ -156,9 +223,20 @@ export default function App() {
 
     if (activeSection === 'programs' && openedProgram) {
       d.inspectTurnOffset += dx * 0.011;
-    } else if (activeSection === 'programs' || activeSection === 'journey') {
+    } else if (activeSection === 'programs') {
       const sensitivity = window.innerWidth < 820 ? 175 : 220;
-      d.carouselOffset -= dx / sensitivity;
+      d.carouselOffset = clampCarouselOffset(
+        programIdx,
+        d.carouselOffset - dx / sensitivity,
+        PROGRAMS.length - 1
+      );
+    } else if (activeSection === 'journey') {
+      const sensitivity = window.innerWidth < 820 ? 175 : 220;
+      d.carouselOffset = clampCarouselOffset(
+        journeyIdx,
+        d.carouselOffset - dx / sensitivity,
+        MILESTONES.length - 1
+      );
     } else {
       d.yaw += dx * 0.0085;
       d.pitch = THREE.MathUtils.clamp(d.pitch + dy * 0.006, -0.55, 0.55);
@@ -169,6 +247,7 @@ export default function App() {
     const p = ptrRef.current;
     if (!p.down) return;
     p.down = false;
+    setIsDragging(false);
 
     try {
       if (e.currentTarget.hasPointerCapture(p.id)) {
@@ -209,7 +288,7 @@ export default function App() {
   };
 
   const onWheel = (e) => {
-    if (drawerOpen) return;
+    if (drawerOpen || infoOpen) return;
     if (activeSection !== 'programs' && activeSection !== 'journey') return;
     if (openedProgram) return;
 
@@ -231,58 +310,72 @@ export default function App() {
   return (
     <div className="studio-viewport" style={{ background: secMeta.bgColor }}>
       <div
-        className="canvas-stage"
+        className={`canvas-stage ${isDragging ? 'is-dragging' : ''}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={finishDrag}
         onPointerCancel={finishDrag}
         onWheel={onWheel}
       >
-        <Canvas
-          shadows
-          dpr={[1, 2]}
-          camera={{ fov: 44, near: 0.1, far: 30, position: [0, 0.12, 4.2] }}
-          gl={{
-            antialias: true,
-            toneMapping: THREE.NeutralToneMapping,
-            toneMappingExposure: 1.05,
-          }}
-          onCreated={() => requestAnimationFrame(dismissSplash)}
-        >
-          <Suspense fallback={null}>
-            <SceneAtmosphere bgColor={secMeta.bgColor} isDark={secMeta.darkNav} />
+        <CanvasErrorBoundary>
+          <Canvas
+            shadows
+            dpr={[1, 2]}
+            camera={{ fov: 44, near: 0.1, far: 30, position: [0, 0.12, 4.2] }}
+            gl={{
+              antialias: true,
+              powerPreference: 'high-performance',
+              toneMapping: THREE.NeutralToneMapping,
+              toneMappingExposure: 1.08,
+            }}
+            onCreated={({ gl }) => {
+              gl.domElement.addEventListener(
+                'webglcontextlost',
+                (evt) => {
+                  evt.preventDefault();
+                },
+                false
+              );
+              requestAnimationFrame(dismissSplash);
+            }}
+          >
+            <Suspense fallback={null}>
+              <SceneAtmosphere bgColor={secMeta.bgColor} />
 
-            {activeSection === 'studio' && (
-              <StudioHeroScene
-                dragRef={dragRef}
-                onNavigatePrograms={() => handleSelectSection('programs')}
-              />
-            )}
+              {activeSection === 'studio' && (
+                <StudioHeroScene
+                  dragRef={dragRef}
+                  onNavigatePrograms={() => handleSelectSection('programs')}
+                />
+              )}
 
-            {activeSection === 'programs' && (
-              <ProgramsCarouselScene
-                activeIdx={programIdx}
-                onSelectIdx={setProgramIdx}
-                openedProgram={openedProgram}
-                onOpenProgram={handleOpenProgram}
-                inspectTurn={inspectTurn}
-                dragRef={dragRef}
-              />
-            )}
+              {activeSection === 'programs' && (
+                <ProgramsCarouselScene
+                  activeIdx={programIdx}
+                  onSelectIdx={setProgramIdx}
+                  openedProgram={openedProgram}
+                  onOpenProgram={handleOpenProgram}
+                  inspectTurn={inspectTurn}
+                  dragRef={dragRef}
+                />
+              )}
 
-            {activeSection === 'journey' && (
-              <JourneyTimelineScene
-                activeIdx={journeyIdx}
-                onSelectIdx={setJourneyIdx}
-                dragRef={dragRef}
-              />
-            )}
+              {activeSection === 'journey' && (
+                <JourneyTimelineScene
+                  activeIdx={journeyIdx}
+                  onSelectIdx={setJourneyIdx}
+                  dragRef={dragRef}
+                />
+              )}
 
-            {activeSection === 'credentials' && <CredentialsScene dragRef={dragRef} />}
+              {activeSection === 'credentials' && <CredentialsScene dragRef={dragRef} />}
 
-            {activeSection === 'connect' && <ConnectCardScene dragRef={dragRef} />}
-          </Suspense>
-        </Canvas>
+              {activeSection === 'connect' && (
+                <ConnectCardScene dragRef={dragRef} cardFlipAngle={cardFlipAngle} />
+              )}
+            </Suspense>
+          </Canvas>
+        </CanvasErrorBoundary>
       </div>
 
       <OverlayUI
@@ -294,16 +387,15 @@ export default function App() {
         onOpenProgram={handleOpenProgram}
         onCloseProgram={handleCloseProgram}
         inspectTurn={inspectTurn}
-        onSelectInspectTurn={(ang) => {
-          dragRef.current.inspectTurnOffset = 0;
-          setInspectTurn(ang);
-        }}
+        onSelectInspectTurn={handleSelectInspectTurn}
         journeyIdx={journeyIdx}
         onSelectJourneyIdx={setJourneyIdx}
         brief={brief}
         drawerOpen={drawerOpen}
         onSetDrawerOpen={setDrawerOpen}
-        onFlyTrigger={setIsFlying}
+        infoOpen={infoOpen}
+        onSetInfoOpen={setInfoOpen}
+        onFlipCallingCard={handleFlipCallingCard}
       />
     </div>
   );

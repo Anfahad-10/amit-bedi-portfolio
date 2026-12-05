@@ -1,37 +1,65 @@
-import React, { useMemo, useRef, useState, useEffect } from 'react';
+import React, { useMemo, useRef, useEffect } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Environment, Lightformer, ContactShadows } from '@react-three/drei';
 import * as THREE from 'three';
-import { PROGRAMS, MILESTONES, PROFILE_META } from '../data/studioData';
+import { PROGRAMS, MILESTONES } from '../data/studioData';
 import {
+  getPortraitMonolithTexture,
+  getPortraitMonolithBackTexture,
   getProgramTexture,
   getCredentialSealTexture,
+  getCredentialBackTexture,
   getCallingCardTexture,
   getMilestoneTexture,
 } from '../utils/cardTextures';
 
+function setCursor(type) {
+  if (typeof document !== 'undefined') {
+    document.body.style.cursor = type;
+  }
+}
+
 /**
- * Shared studio softbox lighting + neutral backdrop matching active section.
+ * Shared studio softbox lighting + smoothly interpolated daylight backdrop.
  */
-export function SceneAtmosphere({ bgColor, isDark }) {
+export function SceneAtmosphere({ bgColor }) {
+  const { scene } = useThree();
+  const targetColor = useMemo(() => new THREE.Color(bgColor), [bgColor]);
+  const initialized = useRef(false);
+
+  useEffect(() => {
+    if (!initialized.current) {
+      scene.background = new THREE.Color(bgColor);
+      initialized.current = true;
+    }
+  }, [scene, bgColor]);
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    if (scene.background instanceof THREE.Color) {
+      scene.background.lerp(targetColor, 1 - Math.exp(-8 * dt));
+    }
+  });
+
   return (
     <>
-      <color attach="background" args={[bgColor]} />
-      <ambientLight intensity={isDark ? 0.75 : 1.05} color="#fffcf6" />
+      <ambientLight intensity={1.18} color="#fffdf8" />
       <directionalLight
-        position={[2.5, 4.2, 3.2]}
-        intensity={isDark ? 1.45 : 1.15}
+        position={[2.4, 3.8, 4.4]}
+        intensity={1.22}
         color="#fffaf0"
         castShadow
         shadow-mapSize={[1024, 1024]}
       />
-      <directionalLight position={[-3.0, 2.2, 2.0]} intensity={0.6} color="#dcebe3" />
+      <directionalLight position={[-3.2, 2.0, 3.2]} intensity={0.68} color="#e2f0e8" />
+      <directionalLight position={[0, 2.4, -3.6]} intensity={0.55} color="#f5ead6" />
+
       <Environment resolution={256} frames={1}>
         <Lightformer
           form="rect"
-          intensity={2.4}
+          intensity={2.2}
           color="#fffaf2"
-          position={[0, 4, 2]}
+          position={[0, 4, 2.5]}
           rotation={[Math.PI / 2, 0, 0]}
           scale={[6, 4, 1]}
         />
@@ -39,7 +67,7 @@ export function SceneAtmosphere({ bgColor, isDark }) {
           form="rect"
           intensity={1.5}
           color="#f4f8f5"
-          position={[3.5, 1.5, 2]}
+          position={[3.5, 1.5, 2.2]}
           rotation={[0, -Math.PI / 2, 0]}
           scale={[4, 3, 1]}
         />
@@ -47,16 +75,18 @@ export function SceneAtmosphere({ bgColor, isDark }) {
           form="rect"
           intensity={1.3}
           color="#fdf6ea"
-          position={[-3.5, 1.5, 2]}
+          position={[-3.5, 1.5, 2.2]}
           rotation={[0, Math.PI / 2, 0]}
           scale={[4, 3, 1]}
         />
       </Environment>
+
       <ContactShadows
-        position={[0, -1.12, 0]}
-        opacity={isDark ? 0.45 : 0.25}
+        position={[0, -1.16, 0]}
+        opacity={0.24}
+        resolution={256}
         scale={10}
-        blur={2.4}
+        blur={2.5}
         far={4}
       />
     </>
@@ -64,79 +94,29 @@ export function SceneAtmosphere({ bgColor, isDark }) {
 }
 
 /**
- * 1. STUDIO HERO SCENE:
- * Sculptural framed portrait monolith of Amit Bedi flanked by slowly breathing
- * acoustic brass/emerald voice rings. Drag anywhere to orbit smoothly.
+ * 1. STUDIO HERO SCENE
+ * Framed 3:4 portrait monolith flanked by brass & emerald acoustic voice rings.
  */
 export function StudioHeroScene({ dragRef, onNavigatePrograms }) {
-  const { size } = useThree();
+  const { size, viewport } = useThree();
   const isMobile = size.width < 820;
+
   const groupRef = useRef();
   const ring1Ref = useRef();
   const ring2Ref = useRef();
-
-  const [portraitTex, setPortraitTex] = useState(null);
-  useEffect(() => {
-    let alive = true;
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      if (!alive) return;
-      const cw = 900;
-      const ch = 1200;
-      const canvas = document.createElement('canvas');
-      canvas.width = cw;
-      canvas.height = ch;
-      const ctx = canvas.getContext('2d');
-
-      ctx.fillStyle = '#141615';
-      ctx.fillRect(0, 0, cw, ch);
-
-      // Cover-crop square portrait into upper 980px without distortion
-      const boxH = 980;
-      const scale = Math.max(cw / img.width, boxH / img.height);
-      const dw = img.width * scale;
-      const dh = img.height * scale;
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(0, 0, cw, boxH);
-      ctx.clip();
-      ctx.drawImage(img, (cw - dw) / 2, (boxH - dh) / 2, dw, dh);
-      ctx.restore();
-
-      // Subtle architectural nameplate strip below portrait
-      ctx.fillStyle = '#181b19';
-      ctx.fillRect(0, boxH, cw, ch - boxH);
-      ctx.fillStyle = '#c49e5b';
-      ctx.fillRect(0, boxH, cw, 4);
-
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#f5f1e8';
-      ctx.font = '500 50px "Cormorant Garamond", Georgia, serif';
-      ctx.fillText('AMIT BEDI', cw / 2, boxH + 92);
-      ctx.fillStyle = '#c49e5b';
-      ctx.font = '600 21px Inter, system-ui, sans-serif';
-      ctx.fillText('COMMUNICATION & L&D CONSULTANT', cw / 2, boxH + 142);
-
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = 8;
-      setPortraitTex(tex);
-    };
-    img.src = PROFILE_META.portraitUrl;
-    return () => {
-      alive = false;
-    };
-  }, []);
-
   const rot = useRef({ y: -0.18, x: 0.02 });
+
+  const portraitTex = useMemo(() => getPortraitMonolithTexture(), []);
+  const backTex = useMemo(() => getPortraitMonolithBackTexture(), []);
+
+  useEffect(() => () => setCursor('auto'), []);
 
   useFrame((state, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     const t = state.clock.elapsedTime;
     const d = dragRef.current;
 
-    const targetY = -0.18 + d.yaw * 0.85;
+    const targetY = -0.18 + d.yaw * 0.9;
     const targetX = THREE.MathUtils.clamp(0.02 + d.pitch * 0.45, -0.35, 0.35);
 
     rot.current.y = THREE.MathUtils.damp(rot.current.y, targetY, 6, dt);
@@ -145,41 +125,48 @@ export function StudioHeroScene({ dragRef, onNavigatePrograms }) {
     if (groupRef.current) {
       groupRef.current.rotation.y = rot.current.y;
       groupRef.current.rotation.x = rot.current.x;
-      groupRef.current.position.y = (isMobile ? 0.36 : 0.05) + Math.sin(t * 1.1) * 0.025;
+      groupRef.current.position.y = (isMobile ? 0.4 : 0.05) + Math.sin(t * 1.1) * 0.025;
     }
     if (ring1Ref.current) {
       ring1Ref.current.rotation.z = t * 0.14;
-      ring1Ref.current.rotation.y = Math.sin(t * 0.6) * 0.25;
+      ring1Ref.current.rotation.y = Math.sin(t * 0.6) * 0.24;
     }
     if (ring2Ref.current) {
       ring2Ref.current.rotation.z = -t * 0.1;
-      ring2Ref.current.rotation.x = 0.38 + Math.cos(t * 0.5) * 0.15;
+      ring2Ref.current.rotation.x = 0.36 + Math.cos(t * 0.5) * 0.14;
     }
   });
 
-  const posX = isMobile ? 0 : 1.18;
-  const scale = isMobile ? 0.72 : 1.02;
+  // Dynamic placement so the monolith never overlaps the left hero panel or clips on narrow phones
+  const posX = isMobile ? 0 : THREE.MathUtils.clamp(viewport.width * 0.23, 0.92, 1.55);
+  const scale = isMobile
+    ? Math.min(0.66, viewport.width / 2.95)
+    : THREE.MathUtils.clamp(viewport.width / 5.4, 0.84, 1.04);
 
   return (
     <group position={[posX, 0, 0]} scale={scale}>
       <group ref={groupRef}>
         {/* Acoustic Voice Rings */}
         <mesh ref={ring1Ref} position={[0, 0, -0.16]}>
-          <torusGeometry args={[1.18, 0.011, 16, 80]} />
-          <meshStandardMaterial color="#c49e5b" metalness={0.85} roughness={0.22} />
+          <torusGeometry args={[1.18, 0.011, 16, 90]} />
+          <meshStandardMaterial color="#c5a059" metalness={0.86} roughness={0.22} />
         </mesh>
         <mesh ref={ring2Ref} position={[0, 0, -0.22]}>
-          <torusGeometry args={[1.38, 0.008, 14, 90]} />
-          <meshStandardMaterial color="#1f4a38" metalness={0.45} roughness={0.35} />
+          <torusGeometry args={[1.36, 0.008, 14, 96]} />
+          <meshStandardMaterial color="#183c2d" metalness={0.45} roughness={0.35} />
         </mesh>
 
-        {/* Travertine base plinth */}
-        <mesh position={[0, -0.96, 0]} castShadow receiveShadow>
-          <boxGeometry args={[1.16, 0.1, 0.34]} />
-          <meshStandardMaterial color="#ded7ca" roughness={0.55} />
+        {/* Travertine base plinth + brass inlay */}
+        <mesh position={[0, -0.98, 0]} castShadow receiveShadow>
+          <boxGeometry args={[1.2, 0.1, 0.34]} />
+          <meshStandardMaterial color="#dfd8cb" roughness={0.58} />
+        </mesh>
+        <mesh position={[0, -0.928, 0.155]}>
+          <boxGeometry args={[1.18, 0.012, 0.035]} />
+          <meshStandardMaterial color="#c5a059" metalness={0.85} roughness={0.22} />
         </mesh>
 
-        {/* Matte charcoal portrait monolith */}
+        {/* Matte charcoal monolith body */}
         <mesh
           position={[0, -0.02, 0]}
           castShadow
@@ -188,31 +175,39 @@ export function StudioHeroScene({ dragRef, onNavigatePrograms }) {
             e.stopPropagation();
             onNavigatePrograms();
           }}
-          onPointerOver={() => (document.body.style.cursor = 'grab')}
-          onPointerOut={() => (document.body.style.cursor = 'auto')}
+          onPointerOver={() => setCursor('grab')}
+          onPointerOut={() => setCursor('auto')}
         >
-          <boxGeometry args={[1.22, 1.62, 0.075]} />
-          <meshStandardMaterial color="#181a19" roughness={0.35} metalness={0.22} />
+          <boxGeometry args={[1.25, 1.64, 0.08]} />
+          <meshStandardMaterial color="#171a19" roughness={0.36} metalness={0.22} />
         </mesh>
 
         {/* Brushed gold bezel */}
-        <mesh position={[0, -0.02, 0.038]}>
-          <boxGeometry args={[1.15, 1.54, 0.01]} />
-          <meshStandardMaterial color="#c49e5b" metalness={0.85} roughness={0.22} />
+        <mesh position={[0, -0.02, 0.041]}>
+          <boxGeometry args={[1.18, 1.56, 0.008]} />
+          <meshStandardMaterial color="#c5a059" metalness={0.86} roughness={0.22} />
         </mesh>
 
-        {/* Real Portrait Face */}
-        {portraitTex && (
-          <mesh position={[0, -0.02, 0.045]}>
-            <planeGeometry args={[1.11, 1.5]} />
-            <meshBasicMaterial map={portraitTex} toneMapped={false} />
-          </mesh>
-        )}
+        {/* Front Portrait Face (exact 3:4 = 1.14 x 1.52) */}
+        <mesh position={[0, -0.02, 0.047]}>
+          <planeGeometry args={[1.14, 1.52]} />
+          <meshStandardMaterial
+            map={portraitTex}
+            roughness={0.62}
+            metalness={0.04}
+            envMapIntensity={0.45}
+          />
+        </mesh>
 
-        {/* Back architectural emblem */}
-        <mesh position={[0, -0.02, -0.04]} rotation={[0, Math.PI, 0]}>
-          <planeGeometry args={[1.1, 1.48]} />
-          <meshStandardMaterial color="#193d2e" roughness={0.45} />
+        {/* Designed Back Emblem Face (exact 3:4) */}
+        <mesh position={[0, -0.02, -0.042]} rotation={[0, Math.PI, 0]}>
+          <planeGeometry args={[1.14, 1.52]} />
+          <meshStandardMaterial
+            map={backTex}
+            roughness={0.55}
+            metalness={0.08}
+            envMapIntensity={0.55}
+          />
         </mesh>
       </group>
     </group>
@@ -220,7 +215,7 @@ export function StudioHeroScene({ dragRef, onNavigatePrograms }) {
 }
 
 /**
- * Single 3D Program Book/Folio in the Programs Carousel or Opened Inspector.
+ * Tactile 3D Hardcover Program Folio (exact 3:4 cover & syllabus + cream page block).
  */
 function ProgramBookMesh({ program }) {
   const frontTex = useMemo(() => getProgramTexture(program, 'front'), [program]);
@@ -228,36 +223,61 @@ function ProgramBookMesh({ program }) {
 
   return (
     <group>
-      {/* Solid colored folio spine & edges */}
-      <mesh castShadow receiveShadow>
-        <boxGeometry args={[1.12, 1.5, 0.055]} />
-        <meshStandardMaterial color={program.coverBg} roughness={0.4} metalness={0.14} />
+      {/* Recessed ivory paper page block */}
+      <mesh position={[0.015, 0, 0]} castShadow receiveShadow>
+        <boxGeometry args={[1.07, 1.43, 0.046]} />
+        <meshStandardMaterial color="#f1ebe0" roughness={0.78} metalness={0.02} />
       </mesh>
-      {/* Gold spine edge */}
-      <mesh position={[-0.562, 0, 0]}>
-        <boxGeometry args={[0.012, 1.5, 0.058]} />
-        <meshStandardMaterial color={program.coverAccent} metalness={0.82} roughness={0.24} />
+
+      {/* Front hardcover board */}
+      <mesh position={[0, 0, 0.027]} castShadow receiveShadow>
+        <boxGeometry args={[1.12, 1.48, 0.009]} />
+        <meshStandardMaterial color={program.coverBg} roughness={0.42} metalness={0.14} />
       </mesh>
-      {/* Front artwork */}
-      <mesh position={[0, 0, 0.029]}>
-        <planeGeometry args={[1.09, 1.47]} />
-        <meshBasicMaterial map={frontTex} toneMapped={false} />
+
+      {/* Back hardcover board */}
+      <mesh position={[0, 0, -0.027]} castShadow receiveShadow>
+        <boxGeometry args={[1.12, 1.48, 0.009]} />
+        <meshStandardMaterial color={program.coverBg} roughness={0.42} metalness={0.14} />
       </mesh>
-      {/* Back syllabus */}
-      <mesh position={[0, 0, -0.029]} rotation={[0, Math.PI, 0]}>
-        <planeGeometry args={[1.09, 1.47]} />
-        <meshBasicMaterial map={backTex} toneMapped={false} />
+
+      {/* Spine wrap + brass trim */}
+      <mesh position={[-0.556, 0, 0]} castShadow>
+        <boxGeometry args={[0.018, 1.48, 0.064]} />
+        <meshStandardMaterial color={program.coverBg} roughness={0.4} metalness={0.16} />
+      </mesh>
+      <mesh position={[-0.566, 0, 0]}>
+        <boxGeometry args={[0.006, 1.46, 0.066]} />
+        <meshStandardMaterial color={program.coverAccent} metalness={0.84} roughness={0.24} />
+      </mesh>
+
+      {/* Front cover artwork (exact 3:4 = 1.08 x 1.44) */}
+      <mesh position={[0, 0, 0.033]}>
+        <planeGeometry args={[1.08, 1.44]} />
+        <meshStandardMaterial
+          map={frontTex}
+          roughness={0.58}
+          metalness={0.06}
+          envMapIntensity={0.5}
+        />
+      </mesh>
+
+      {/* Back syllabus sheet (exact 3:4 = 1.08 x 1.44) */}
+      <mesh position={[0, 0, -0.033]} rotation={[0, Math.PI, 0]}>
+        <planeGeometry args={[1.08, 1.44]} />
+        <meshStandardMaterial
+          map={backTex}
+          roughness={0.68}
+          metalness={0.03}
+          envMapIntensity={0.4}
+        />
       </mesh>
     </group>
   );
 }
 
 /**
- * 2. PROGRAMS CAROUSEL / INSPECTOR SCENE:
- * - Browse mode: 5 rich 3D book-folios arranged in a curved tactile carousel.
- *   Drag left/right (or use arrow buttons) to glide cleanly between programs!
- * - Opened mode: Focused folio floats into inspection space where dragging
- *   rotates it 360° smoothly to read the syllabus back.
+ * 2. PROGRAMS CAROUSEL / INSPECTOR SCENE
  */
 export function ProgramsCarouselScene({
   activeIdx,
@@ -267,7 +287,7 @@ export function ProgramsCarouselScene({
   inspectTurn,
   dragRef,
 }) {
-  const { size } = useThree();
+  const { size, viewport } = useThree();
   const isMobile = size.width < 820;
 
   const itemRefs = useRef([]);
@@ -275,14 +295,17 @@ export function ProgramsCarouselScene({
   const smoothScroll = useRef(activeIdx);
   const smoothInspectTurn = useRef(0);
 
+  useEffect(() => () => setCursor('auto'), []);
+
   useEffect(() => {
     if (openedProgram) {
-      smoothInspectTurn.current = -0.35;
+      smoothInspectTurn.current = inspectTurn - 0.35;
     }
   }, [openedProgram?.id]);
 
-  useFrame((_, rawDelta) => {
+  useFrame((state, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
+    const t = state.clock.elapsedTime;
     const d = dragRef.current;
 
     if (openedProgram) {
@@ -290,36 +313,48 @@ export function ProgramsCarouselScene({
       smoothInspectTurn.current = THREE.MathUtils.damp(
         smoothInspectTurn.current,
         targetTurn,
-        8,
+        8.5,
         dt
       );
       if (inspectRef.current) {
+        // Center horizontally inside the unobstructed stage between view switcher (86px) & detail card (404px)
+        const stageCenterOffsetPx = -159;
+        const desktopX = (stageCenterOffsetPx / Math.max(size.width, 820)) * viewport.width;
+
         inspectRef.current.rotation.y = smoothInspectTurn.current;
-        inspectRef.current.position.x = isMobile ? 0 : -0.78;
-        inspectRef.current.position.y = isMobile ? 0.54 : 0.08;
-        const s = isMobile ? 0.8 : 1.15;
-        inspectRef.current.scale.setScalar(s);
+        inspectRef.current.position.x = isMobile ? 0 : desktopX;
+        inspectRef.current.position.y = (isMobile ? 0.58 : 0.06) + Math.sin(t * 1.2) * 0.018;
+
+        const maxOpenWidth = isMobile
+          ? viewport.width * 0.56
+          : ((size.width - 520) / size.width) * viewport.width * 0.62;
+        const targetScale = isMobile
+          ? Math.min(0.76, maxOpenWidth / 1.12)
+          : THREE.MathUtils.clamp(maxOpenWidth / 1.12, 0.85, 1.16);
+        inspectRef.current.scale.setScalar(targetScale);
       }
       return;
     }
 
-    // Carousel mode: combine target index with live drag offset
     const targetIdx = activeIdx + d.carouselOffset;
-    smoothScroll.current = THREE.MathUtils.damp(smoothScroll.current, targetIdx, 8, dt);
+    smoothScroll.current = THREE.MathUtils.damp(smoothScroll.current, targetIdx, 8.5, dt);
 
-    const spacing = isMobile ? 1.25 : 1.42;
+    const spacing = isMobile ? Math.min(1.22, viewport.width * 0.66) : 1.44;
+    const baseScale = isMobile ? Math.min(0.8, viewport.width / 2.2) : 0.96;
 
     for (let i = 0; i < PROGRAMS.length; i++) {
       const grp = itemRefs.current[i];
       if (!grp) continue;
       const delta = i - smoothScroll.current;
       const absD = Math.abs(delta);
+      const isCentered = absD < 0.35;
 
       grp.position.x = delta * spacing;
-      grp.position.z = -absD * 0.55 + (absD < 0.35 ? 0.25 : 0);
-      grp.position.y = (isMobile ? 0.28 : 0.14) - absD * 0.06;
-      grp.rotation.y = THREE.MathUtils.clamp(-delta * 0.32, -0.75, 0.75);
-      const scale = Math.max(0.72, (isMobile ? 0.84 : 0.96) - absD * 0.14);
+      grp.position.z = -absD * 0.55 + (isCentered ? 0.26 : 0);
+      grp.position.y =
+        (isMobile ? 0.3 : 0.14) - absD * 0.06 + (isCentered ? Math.sin(t * 1.4) * 0.015 : 0);
+      grp.rotation.y = THREE.MathUtils.clamp(-delta * 0.32, -0.72, 0.72);
+      const scale = Math.max(0.68, baseScale - absD * 0.14);
       grp.scale.setScalar(scale);
     }
   });
@@ -328,8 +363,8 @@ export function ProgramsCarouselScene({
     return (
       <group
         ref={inspectRef}
-        onPointerOver={() => (document.body.style.cursor = 'grab')}
-        onPointerOut={() => (document.body.style.cursor = 'auto')}
+        onPointerOver={() => setCursor('grab')}
+        onPointerOut={() => setCursor('auto')}
       >
         <ProgramBookMesh program={openedProgram} />
       </group>
@@ -344,8 +379,8 @@ export function ProgramsCarouselScene({
           ref={(el) => {
             itemRefs.current[idx] = el;
           }}
-          onPointerOver={() => (document.body.style.cursor = 'pointer')}
-          onPointerOut={() => (document.body.style.cursor = 'auto')}
+          onPointerOver={() => setCursor('pointer')}
+          onPointerOut={() => setCursor('auto')}
           onClick={(e) => {
             if (dragRef.current.suppressClick) return;
             e.stopPropagation();
@@ -364,92 +399,116 @@ export function ProgramsCarouselScene({
 }
 
 /**
- * 3. JOURNEY TIMELINE SCENE:
- * Dramatic dark charcoal gallery with an ascending brass timeline rail and
- * 5 glowing milestone monoliths. Drag left/right to scrub through 2005 -> Present.
+ * 3. JOURNEY TIMELINE SCENE
+ * Precision-aligned brass timeline rail with vertically tracked active monoliths.
  */
 export function JourneyTimelineScene({ activeIdx, onSelectIdx, dragRef }) {
-  const { size } = useThree();
+  const { size, viewport } = useThree();
   const isMobile = size.width < 820;
 
   const trackRef = useRef();
-  const itemRefs = useRef([]);
+  const cardRefs = useRef([]);
   const smoothScroll = useRef(activeIdx);
 
   const textures = useMemo(() => MILESTONES.map((m) => getMilestoneTexture(m)), []);
+
+  useEffect(() => () => setCursor('auto'), []);
+
+  const spacing = isMobile ? Math.min(1.56, viewport.width * 0.82) : 1.78;
+  const yStep = 0.14;
+  const nodeOffsetY = -0.56;
+  const totalSpanX = (MILESTONES.length - 1) * spacing;
+  const totalSpanY = (MILESTONES.length - 1) * yStep;
+  const railLength = Math.hypot(totalSpanX, totalSpanY) + 1.2;
+  const railAngle = Math.atan2(yStep, spacing);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     const d = dragRef.current;
 
     const target = activeIdx + d.carouselOffset;
-    smoothScroll.current = THREE.MathUtils.damp(smoothScroll.current, target, 8, dt);
+    smoothScroll.current = THREE.MathUtils.damp(smoothScroll.current, target, 8.5, dt);
 
-    const spacing = isMobile ? 1.55 : 1.75;
     if (trackRef.current) {
       trackRef.current.position.x = -smoothScroll.current * spacing;
-      trackRef.current.position.y = isMobile ? 0.44 : 0.34;
+      // Track active card vertically so 2005 and 2024–Now stay equally centered
+      trackRef.current.position.y =
+        (isMobile ? 0.34 : 0.22) - smoothScroll.current * yStep;
     }
 
+    const activeScale = isMobile ? Math.min(0.84, viewport.width / 1.95) : 1.0;
+
     for (let i = 0; i < MILESTONES.length; i++) {
-      const grp = itemRefs.current[i];
-      if (!grp) continue;
+      const card = cardRefs.current[i];
+      if (!card) continue;
       const dist = Math.abs(i - smoothScroll.current);
-      const scale = Math.max(0.76, (isMobile ? 0.82 : 1.0) - dist * 0.14);
-      grp.scale.setScalar(scale);
-      grp.position.z = dist < 0.45 ? 0.35 : -dist * 0.25;
+      const scale = Math.max(0.74, activeScale - dist * 0.14);
+      card.scale.setScalar(scale);
+      card.position.z = dist < 0.45 ? 0.32 : -dist * 0.24;
     }
   });
 
-  const spacing = isMobile ? 1.55 : 1.75;
-
   return (
     <group ref={trackRef}>
-      {/* Ascending brushed-brass timeline bar */}
-      <mesh
-        position={[((MILESTONES.length - 1) * spacing) / 2, -0.35, -0.05]}
-        rotation={[0, 0, 0.085]}
-      >
-        <boxGeometry args={[(MILESTONES.length - 1) * spacing + 1.4, 0.016, 0.016]} />
-        <meshStandardMaterial color="#c9a66b" metalness={0.85} roughness={0.22} />
+      {/* Precision-aligned ascending brushed-brass timeline bar */}
+      <mesh position={[totalSpanX / 2, totalSpanY / 2 + nodeOffsetY, -0.04]} rotation={[0, 0, railAngle]}>
+        <boxGeometry args={[railLength, 0.016, 0.016]} />
+        <meshStandardMaterial color="#c5a059" metalness={0.86} roughness={0.22} />
       </mesh>
 
       {MILESTONES.map((m, idx) => {
-        const yStep = idx * 0.14 - 0.18;
+        const isCurrent = idx === activeIdx;
         return (
-          <group
-            key={m.id}
-            ref={(el) => {
-              itemRefs.current[idx] = el;
-            }}
-            position={[idx * spacing, yStep, 0]}
-            onPointerOver={() => (document.body.style.cursor = 'pointer')}
-            onPointerOut={() => (document.body.style.cursor = 'auto')}
-            onClick={(e) => {
-              if (dragRef.current.suppressClick) return;
-              e.stopPropagation();
-              onSelectIdx(idx);
-            }}
-          >
-            {/* Brass node connector dot */}
-            <mesh position={[0, -0.45, -0.05]}>
-              <sphereGeometry args={[0.045, 20, 20]} />
+          <group key={m.id} position={[idx * spacing, idx * yStep, 0]}>
+            {/* Brass node connector locked directly onto the rail (unscaled) */}
+            <mesh position={[0, nodeOffsetY, -0.04]}>
+              <sphereGeometry args={[isCurrent ? 0.052 : 0.04, 24, 24]} />
               <meshStandardMaterial
-                color={idx === activeIdx ? '#d8b679' : '#655a45'}
-                metalness={0.8}
-                roughness={0.25}
+                color={isCurrent ? '#e3c485' : '#6f6249'}
+                emissive={isCurrent ? '#c5a059' : '#000000'}
+                emissiveIntensity={isCurrent ? 0.35 : 0}
+                metalness={0.82}
+                roughness={0.22}
               />
             </mesh>
+            {isCurrent && (
+              <mesh position={[0, nodeOffsetY, -0.04]}>
+                <torusGeometry args={[0.088, 0.008, 12, 36]} />
+                <meshStandardMaterial color="#c5a059" metalness={0.86} roughness={0.2} />
+              </mesh>
+            )}
 
-            {/* Dark architectural milestone monolith */}
-            <mesh castShadow>
-              <boxGeometry args={[1.38, 0.88, 0.05]} />
-              <meshStandardMaterial color="#1f2321" roughness={0.4} metalness={0.25} />
-            </mesh>
-            <mesh position={[0, 0, 0.027]}>
-              <planeGeometry args={[1.34, 0.85]} />
-              <meshBasicMaterial map={textures[idx]} toneMapped={false} />
-            </mesh>
+            {/* Scaled milestone monolith */}
+            <group
+              ref={(el) => {
+                cardRefs.current[idx] = el;
+              }}
+              onPointerOver={() => setCursor('pointer')}
+              onPointerOut={() => setCursor('auto')}
+              onClick={(e) => {
+                if (dragRef.current.suppressClick) return;
+                e.stopPropagation();
+                onSelectIdx(idx);
+              }}
+            >
+              <mesh castShadow>
+                <boxGeometry args={[1.4, 0.9, 0.052]} />
+                <meshStandardMaterial color="#d8d1c4" roughness={0.44} metalness={0.14} />
+              </mesh>
+              <mesh position={[0, 0, 0.028]}>
+                <planeGeometry args={[1.36, 0.86]} />
+                <meshStandardMaterial
+                  map={textures[idx]}
+                  roughness={0.58}
+                  metalness={0.04}
+                  envMapIntensity={0.4}
+                />
+              </mesh>
+              <mesh position={[0, 0, -0.028]} rotation={[0, Math.PI, 0]}>
+                <planeGeometry args={[1.36, 0.86]} />
+                <meshStandardMaterial color="#183c2d" roughness={0.55} />
+              </mesh>
+            </group>
           </group>
         );
       })}
@@ -458,23 +517,26 @@ export function JourneyTimelineScene({ activeIdx, onSelectIdx, dragRef }) {
 }
 
 /**
- * 4. CREDENTIALS SCENE:
- * Interactive floating 3D NASSCOM Brass & Emerald Certificate Plaque.
- * Drag to tilt & catch light reflections.
+ * 4. CREDENTIALS SCENE
+ * Tiltable & flippable 3D NASSCOM Brass & Emerald Certificate Plaque.
  */
 export function CredentialsScene({ dragRef }) {
-  const { size } = useThree();
+  const { size, viewport } = useThree();
   const isMobile = size.width < 820;
   const plaqueRef = useRef();
+
   const sealTex = useMemo(() => getCredentialSealTexture(), []);
-  const rot = useRef({ y: 0.15, x: -0.04 });
+  const backTex = useMemo(() => getCredentialBackTexture(), []);
+  const rot = useRef({ y: 0.16, x: -0.04 });
+
+  useEffect(() => () => setCursor('auto'), []);
 
   useFrame((state, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     const t = state.clock.elapsedTime;
     const d = dragRef.current;
 
-    const targetY = 0.15 + d.yaw * 0.9;
+    const targetY = 0.16 + d.yaw * 1.15;
     const targetX = THREE.MathUtils.clamp(-0.04 + d.pitch * 0.65, -0.45, 0.45);
     rot.current.y = THREE.MathUtils.damp(rot.current.y, targetY, 6.5, dt);
     rot.current.x = THREE.MathUtils.damp(rot.current.x, targetX, 6.5, dt);
@@ -482,29 +544,51 @@ export function CredentialsScene({ dragRef }) {
     if (plaqueRef.current) {
       plaqueRef.current.rotation.y = rot.current.y;
       plaqueRef.current.rotation.x = rot.current.x;
-      plaqueRef.current.position.y = (isMobile ? 0.58 : 0.04) + Math.sin(t * 1.2) * 0.025;
+      plaqueRef.current.position.y = (isMobile ? 0.6 : 0.04) + Math.sin(t * 1.2) * 0.022;
     }
   });
 
+  const panelW = Math.min(460, size.width * 0.46) + Math.min(56, Math.max(20, size.width * 0.04));
+  const posX = isMobile ? 0 : (-panelW / 2 / Math.max(size.width, 820)) * viewport.width;
+  const scale = isMobile
+    ? Math.min(0.62, viewport.width / 2.2)
+    : THREE.MathUtils.clamp(viewport.width / 5.5, 0.82, 1.0);
+
   return (
-    <group position={[isMobile ? 0 : -1.12, 0, 0]} scale={isMobile ? 0.64 : 0.96}>
+    <group position={[posX, 0, 0]} scale={scale}>
       <group
         ref={plaqueRef}
-        onPointerOver={() => (document.body.style.cursor = 'grab')}
-        onPointerOut={() => (document.body.style.cursor = 'auto')}
+        onPointerOver={() => setCursor('grab')}
+        onPointerOut={() => setCursor('auto')}
       >
-        {/* Solid brass plaque frame */}
+        {/* Layered brushed brass frame */}
         <mesh castShadow>
-          <boxGeometry args={[1.18, 1.46, 0.052]} />
-          <meshStandardMaterial color="#c49e5b" metalness={0.82} roughness={0.24} />
+          <boxGeometry args={[1.2, 1.48, 0.052]} />
+          <meshStandardMaterial color="#c5a059" metalness={0.86} roughness={0.22} />
         </mesh>
-        <mesh position={[0, 0, 0.028]}>
-          <planeGeometry args={[1.12, 1.4]} />
-          <meshBasicMaterial map={sealTex} toneMapped={false} />
+        <mesh>
+          <boxGeometry args={[1.15, 1.43, 0.058]} />
+          <meshStandardMaterial color="#183c2d" roughness={0.45} metalness={0.18} />
         </mesh>
-        <mesh position={[0, 0, -0.028]} rotation={[0, Math.PI, 0]}>
+        {/* Front NASSCOM seal (exact 4:5 = 1.12 x 1.40) */}
+        <mesh position={[0, 0, 0.031]}>
           <planeGeometry args={[1.12, 1.4]} />
-          <meshStandardMaterial color="#193d2e" roughness={0.5} />
+          <meshStandardMaterial
+            map={sealTex}
+            roughness={0.42}
+            metalness={0.14}
+            envMapIntensity={0.75}
+          />
+        </mesh>
+        {/* Back Philosophy & Education plate (exact 4:5) */}
+        <mesh position={[0, 0, -0.031]} rotation={[0, Math.PI, 0]}>
+          <planeGeometry args={[1.12, 1.4]} />
+          <meshStandardMaterial
+            map={backTex}
+            roughness={0.62}
+            metalness={0.05}
+            envMapIntensity={0.45}
+          />
         </mesh>
       </group>
     </group>
@@ -512,12 +596,11 @@ export function CredentialsScene({ dragRef }) {
 }
 
 /**
- * 5. CONNECT SCENE:
- * Physical 3D Executive Calling Card for Amit Bedi that visitors can drag to
- * spin and flip 360° while using the direct consultation panel beside it.
+ * 5. CONNECT SCENE
+ * Flippable 3D Executive Calling Card with gilded brass edges.
  */
-export function ConnectCardScene({ dragRef }) {
-  const { size } = useThree();
+export function ConnectCardScene({ dragRef, cardFlipAngle = 0 }) {
+  const { size, viewport } = useThree();
   const isMobile = size.width < 820;
   const cardRef = useRef();
 
@@ -525,12 +608,14 @@ export function ConnectCardScene({ dragRef }) {
   const backTex = useMemo(() => getCallingCardTexture('back'), []);
   const rot = useRef({ y: -0.22, x: 0.06 });
 
+  useEffect(() => () => setCursor('auto'), []);
+
   useFrame((state, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     const t = state.clock.elapsedTime;
     const d = dragRef.current;
 
-    const targetY = -0.22 + d.yaw * 1.4;
+    const targetY = -0.22 + cardFlipAngle + d.yaw * 1.35;
     const targetX = THREE.MathUtils.clamp(0.06 + d.pitch * 0.65, -0.45, 0.45);
     rot.current.y = THREE.MathUtils.damp(rot.current.y, targetY, 6.5, dt);
     rot.current.x = THREE.MathUtils.damp(rot.current.x, targetX, 6.5, dt);
@@ -538,28 +623,45 @@ export function ConnectCardScene({ dragRef }) {
     if (cardRef.current) {
       cardRef.current.rotation.y = rot.current.y;
       cardRef.current.rotation.x = rot.current.x;
-      cardRef.current.position.y = (isMobile ? 0.64 : 0.06) + Math.sin(t * 1.15) * 0.02;
+      cardRef.current.position.y = (isMobile ? 0.64 : 0.05) + Math.sin(t * 1.15) * 0.02;
     }
   });
 
+  const panelW = Math.min(460, size.width * 0.46) + Math.min(56, Math.max(20, size.width * 0.04));
+  const posX = isMobile ? 0 : (-panelW / 2 / Math.max(size.width, 820)) * viewport.width;
+  const scale = isMobile
+    ? Math.min(0.7, viewport.width / 2.25)
+    : THREE.MathUtils.clamp(viewport.width / 5.4, 0.82, 1.02);
+
   return (
-    <group position={[isMobile ? 0 : -1.06, 0, 0]} scale={isMobile ? 0.72 : 1.0}>
+    <group position={[posX, 0, 0]} scale={scale}>
       <group
         ref={cardRef}
-        onPointerOver={() => (document.body.style.cursor = 'grab')}
-        onPointerOut={() => (document.body.style.cursor = 'auto')}
+        onPointerOver={() => setCursor('grab')}
+        onPointerOut={() => setCursor('auto')}
       >
         <mesh castShadow>
-          <boxGeometry args={[1.82, 1.06, 0.026]} />
-          <meshStandardMaterial color="#c49e5b" metalness={0.78} roughness={0.28} />
+          <boxGeometry args={[1.82, 1.07, 0.026]} />
+          <meshStandardMaterial color="#c5a059" metalness={0.84} roughness={0.24} />
         </mesh>
+        {/* Exact 1100:640 ratio (1.7875 x 1.04) */}
         <mesh position={[0, 0, 0.015]}>
-          <planeGeometry args={[1.79, 1.03]} />
-          <meshBasicMaterial map={frontTex} toneMapped={false} />
+          <planeGeometry args={[1.7875, 1.04]} />
+          <meshStandardMaterial
+            map={frontTex}
+            roughness={0.62}
+            metalness={0.05}
+            envMapIntensity={0.5}
+          />
         </mesh>
         <mesh position={[0, 0, -0.015]} rotation={[0, Math.PI, 0]}>
-          <planeGeometry args={[1.79, 1.03]} />
-          <meshBasicMaterial map={backTex} toneMapped={false} />
+          <planeGeometry args={[1.7875, 1.04]} />
+          <meshStandardMaterial
+            map={backTex}
+            roughness={0.48}
+            metalness={0.12}
+            envMapIntensity={0.65}
+          />
         </mesh>
       </group>
     </group>
